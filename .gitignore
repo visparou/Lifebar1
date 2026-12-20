@@ -11,5 +11,4 @@ wheelhouse/
 preview_*.png
 
 # workflow file kept local: fine-grained token lacks 'workflow' scope
-.github/workflows/
 workflow_backup/

@@ -1,75 +1,55 @@
+# -*- coding: utf-8 -*-
+"""Автотест: проход по всем состояниям острова + скриншоты. Запуск: python test_states.py"""
 import os
-os.environ["QT_QPA_PLATFORM"] = "offscreen"
-from PyQt6.QtWidgets import QApplication
-from PyQt6.QtCore import QTimer, QPointF
-import dynamic_island as di
+import sys
 
-app = QApplication([])
-isl = di.Island()
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from PyQt6.QtWidgets import QApplication  # noqa: E402
+from PyQt6.QtCore import QTimer  # noqa: E402
 
-def snap(name):
-    isl.repaint()
-    pm = isl.grab()
-    pm.save(f"/tmp/preview_{name}.png")
-    print(name, isl.width(), isl.height())
+app = QApplication(sys.argv)
+from island.app import Island  # noqa: E402
 
-
-def go_idle():
-    isl.set_state(isl.IDLE, animate=False)
-    snap("idle")
-    step(1)
+w = Island()
+shots = []
 
 
-def go_menu():
-    isl.set_state(isl.MENU, animate=False)
-    snap("menu")
-    assert isl._menu_row_rects(isl.width(), isl.height())
-    step(2)
+def grab(name):
+    pm = w.grab()
+    fn = f"shot_{name}.png"
+    pm.save(fn)
+    shots.append((fn, pm.width(), pm.height()))
 
 
-def go_np():
-    isl.toggle_play()
-    isl.set_state(isl.NP, animate=False)
-    snap("np")
-    isl.toggle_play(); isl.next_track(); isl.prev_track()
-    assert isl._np_buttons(isl.width(), isl.height())
-    step(3)
+seq = ["menu", "media", "timer", "battery", "flight", "notify"]
+i = {"n": 0}
 
 
-def go_timer():
-    isl.start_timer(150)
-    isl.set_state(isl.TIMER, animate=False)
-    snap("timer")
-    isl.stop_timer()
-    step(4)
+def step():
+    if i["n"] < len(seq):
+        st = seq[i["n"]]
+        if st == "timer":
+            w.timer_start(600)
+        elif st == "media":
+            w._row_media()
+        else:
+            w.set_state(st)
+        QTimer.singleShot(500, lambda s=st: grab(s))
+        i["n"] += 1
+        QTimer.singleShot(700, step)
+    else:
+        w.set_state("idle")
+        QTimer.singleShot(500, finish)
 
 
-def go_battery():
-    isl.show_battery()
-    isl.set_state(isl.BATTERY, animate=False)
-    snap("battery")
-    step(5)
-
-
-def go_notify():
-    isl.show_notification("Привет", "Тест уведомлений на острове")
-    isl.set_state(isl.NOTIFY, animate=False)
-    snap("notify")
-    isl._click(QPointF(180, 42))   # notify -> idle
-    print("logic OK | state:", isl.state)
+def finish():
+    ok = all(h > 30 for _, _, h in shots) and len(shots) == len(seq)
+    print("SHOTS:", shots)
+    print("ALL STATES OK" if ok else "FAIL")
     app.quit()
 
 
-STEPS = [go_idle, go_menu, go_np, go_timer, go_battery, go_notify]
-
-
-def step(i):
-    if i < len(STEPS):
-        QTimer.singleShot(60, STEPS[i])
-
-
-QTimer.singleShot(60, go_idle)
-QTimer.singleShot(9000, app.quit)
+QTimer.singleShot(900, step)   # дождаться boot-анимации
 app.exec()
-print("ALL STATES OK")

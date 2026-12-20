@@ -20,9 +20,11 @@ from PyQt6.QtWidgets import (QApplication, QGraphicsDropShadowEffect, QMenu,
 try:
     from . import icons
     from .media import MediaController, demo_track
+    from .winutil import battery_status, Volume, brightness_get, brightness_set
 except ImportError:  # запуск скриптом
     import icons  # type: ignore
     from media import MediaController, demo_track  # type: ignore
+    from winutil import battery_status, Volume, brightness_get, brightness_set  # type: ignore
 
 IS_WIN = sys.platform == "win32"
 
@@ -44,9 +46,9 @@ C_HAIRLINE  = QColor(255, 255, 255, 22)   # тонкая светящаяся к
 W_COMPACT   = 300.0
 H_COMPACT   = 42.0
 W_MENU      = 360.0
-H_MENU      = 210.0
+H_MENU      = 296.0
 W_MEDIA     = 400.0
-H_MEDIA     = 132.0
+H_MEDIA     = 176.0
 W_TIMER     = 340.0
 H_TIMER     = 118.0
 W_NOTIFY    = 380.0
@@ -54,6 +56,7 @@ H_NOTIFY    = 84.0
 W_FLIGHT    = 400.0
 H_FLIGHT    = 128.0
 TOP_GAP     = 6.0                          # отступ от края экрана
+MARQUEE_MS  = 7000                         # цикл бегущей строки
 
 T_MORPH_MS  = 260                          # морфинг геометрии
 T_SPRING_MS = 420                          # «пружинный» финал
@@ -96,8 +99,24 @@ class Island(QWidget):
         self.timer_end = 0.0
         self.timer_total = 0.0
         self.notify = {"title": "", "body": ""}
-        self.battery = {"pct": -1, "charging": False}
+        self.battery = battery_status()
         self.flight_t = 0.0
+        self._flight_anchor = time.time()
+
+        # громкость / яркость (реальные системные значения)
+        self._volume = Volume()
+        v = self._volume.get()
+        self.vol_pct = int(round(v * 100)) if v is not None else 50
+        self.muted = False
+        self._bright = brightness_get()
+        self.bright_pct = self._bright if self._bright is not None else -1
+        self._vol_dragging = False
+        self._br_dragging = False
+
+        self._idle_pause_rect = None
+        # бегущая строка для длинных названий
+        self._marquee_at = time.monotonic()
+        self._marquee_text = ""
 
         self._geom_from = QRect()
         self._geom_to = QRect()
@@ -227,6 +246,7 @@ class Island(QWidget):
         else:
             seed = int(time.time()) % 3
             self.media = demo_track(seed)
+            self._marquee_at = time.monotonic()
             self.update()
 
     def media_prev(self):
@@ -238,14 +258,70 @@ class Island(QWidget):
             self.update()
 
     def flight_demo(self):
+        self._flight_anchor = time.time()
         self.flight_t = 0.0
         self.set_state("flight")
+
+    # ------------------------------------------------ volume / brightness
+    def vol_set(self, pct: int):
+        pct = max(0, min(100, int(pct)))
+        self.vol_pct = pct
+        self.muted = pct == 0 or self.muted and pct > 0 and False
+        if not self._vol_dragging:
+            self._volume.set(pct / 100.0)
+        self.update()
+
+    def vol_release(self):
+        self._vol_dragging = False
+        self._volume.set(self.vol_pct / 100.0)
+        self.update()
+
+    def vol_toggle_mute(self):
+        m = self._volume.toggle_mute()
+        if m is None:
+            self.muted = not self.muted
+            if self.muted:
+                self._vol_saved = getattr(self, "_vol_saved", self.vol_pct) or 35
+                self._volume.set(0.0)
+            else:
+                self._volume.set(getattr(self, "_vol_saved", 35) / 100.0)
+        else:
+            self.muted = bool(m)
+        self.update()
+
+    def _seek(self, x_logical: float):
+        """Клик по прогресс-бару — перемотка (demo) или визуальный отклик."""
+        m = self.media
+        dur = max(1.0, float(m.get("duration") or 228.0))
+        tx = 80.0
+        wmax = W_MEDIA - 16 - tx
+        frac = max(0.0, min(1.0, (x_logical - tx) / wmax))
+        if m.get("demo"):
+            m["position"] = frac * dur
+            self.update()
+        else:
+            # реальный плеер: перемотку делает сам плеер; мы просто подсвечиваем
+            self.update()
+
+    def bright_step(self, delta: int):
+        if self.bright_pct < 0:
+            return
+        self.bright_pct = max(0, min(100, self.bright_pct + delta))
+        self.update()
+
+    def bright_apply(self):
+        self._br_dragging = False
+        if self.bright_pct >= 0:
+            brightness_set(self.bright_pct)
+        self.update()
 
     def _push_media(self, info: dict):
         # из фонового потока → в GUI через queued signal
         QTimer.singleShot(0, lambda: self._apply_media(info))
 
     def _apply_media(self, info: dict):
+        if info.get("title") != self.media.get("title"):
+            self._marquee_at = time.monotonic()
         self.media = info
         if info.get("playing"):
             self.set_state("media")
@@ -270,6 +346,20 @@ class Island(QWidget):
     def mousePressEvent(self, e):
         if e.button() == Qt.MouseButton.LeftButton:
             pos = QPointF(e.position().x() / self.dpr, e.position().y() / self.dpr)
+            # сначала — слайдеры (они перехватывают drag)
+            r = self._vol_slider_rect()
+            if r is not None and r.adjusted(-4, -8, 4, 8).contains(pos):
+                self._vol_dragging = True
+                x0, x1 = r.left() + 30, r.right() - 8
+                self.vol_set(round((pos.x() - x0) / max(1.0, x1 - x0) * 100))
+                return
+            r = self._bright_slider_rect()
+            if r is not None and r.adjusted(-4, -8, 4, 8).contains(pos):
+                self._br_dragging = True
+                x0, x1 = r.left() + 30, r.right() - 8
+                self.bright_pct = max(0, min(100, round((pos.x() - x0) / max(1.0, x1 - x0) * 100)))
+                self.update()
+                return
             hit = self._hit_test(pos)
             if hit:
                 hit()
@@ -280,10 +370,36 @@ class Island(QWidget):
 
     def mouseMoveEvent(self, e):
         pos = QPointF(e.position().x() / self.dpr, e.position().y() / self.dpr)
+        if self._vol_dragging:
+            r = self._vol_slider_rect()
+            if r is not None:
+                x0, x1 = r.left() + 30, r.right() - 8
+                self.vol_set(round((pos.x() - x0) / max(1.0, x1 - x0) * 100))
+            return
+        if self._br_dragging:
+            r = self._bright_slider_rect()
+            if r is not None:
+                x0, x1 = r.left() + 30, r.right() - 8
+                self.bright_pct = max(0, min(100, round((pos.x() - x0) / max(1.0, x1 - x0) * 100)))
+                self.update()
+            return
         idx = self._hover_row(pos)
         if idx != self.hover_index:
             self.hover_index = idx
             self.update()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.MouseButton.LeftButton:
+            if self._vol_dragging:
+                self.vol_release()
+            if self._br_dragging:
+                self.bright_apply()
+
+    def wheelEvent(self, e):
+        """Колесо мыши над островом — громкость (как в Top Island)."""
+        d = 2 if e.angleDelta().y() > 0 else -2
+        self.vol_set(self.vol_pct + d)
+        e.accept()
 
     def leaveEvent(self, e):
         if self.hover_index != -1:
@@ -301,13 +417,45 @@ class Island(QWidget):
     def _rows(self):
         """Логические строки меню с действиями."""
         return [
-            ("music",  "Now Playing", "плеер", self._row_media),
-            ("timer",  "Таймер", "10 минут", lambda: self.timer_start(600)),
+            ("music",   "Now Playing", "плеер", self._row_media),
+            ("timer",   "Таймер", "10 минут", lambda: self.timer_start(600)),
             ("battery", "Батарея", "состояние", self._row_battery),
-            ("plane",  "Live Activity", "демо полёта", self.flight_demo),
-            ("bell",   "Тест уведомления", "", lambda: self.notify_show(
+            ("plane",   "Live Activity", "демо полёта", self.flight_demo),
+            ("bell",    "Тест уведомления", "", lambda: self.notify_show(
                 "Top Island", "Остров работает на вашем ПК")),
+            ("vol_up",  "Громкость", f"{self.vol_pct}%", self._row_volume),
+            ("sun",     "Яркость", (f"{self.bright_pct}%" if self.bright_pct >= 0 else "н/д"),
+             self._row_brightness),
         ]
+
+    def _row_volume(self):
+        # быстрый оверлей громкости: компактный notify-стиль с текущим значением
+        self.notify_show("Громкость", f"{self.vol_pct}% — колесо мыши над островом меняет её")
+
+    def _row_brightness(self):
+        if self.bright_pct >= 0:
+            self.notify_show("Яркость", f"{self.bright_pct}% — перетащите ползунок в плеере")
+        else:
+            self.notify_show("Яркость", "Не управляется на этом устройстве")
+
+    def _compact_pause_rect(self):
+        """Логический прямоугольник кнопки play/pause в compact-режиме."""
+        if not self.media.get("playing"):
+            return None
+        w_log = W_COMPACT
+        right = w_log - 18
+        cy = TOP_GAP + H_COMPACT / 2
+        return QRectF(right - 58, cy - 9, 18, 18)
+
+    def _vol_slider_rect(self):
+        if self.state == "media":
+            return QRectF(14, H_MEDIA - 28, W_MEDIA - 28, 18)
+        return None
+
+    def _bright_slider_rect(self):
+        if self.state == "media" and self.bright_pct >= 0:
+            return QRectF(14, H_MEDIA - 52, W_MEDIA - 28, 18)
+        return None
 
     def _row_media(self):
         if IS_WIN and self._media_ctl.available:
@@ -332,6 +480,9 @@ class Island(QWidget):
     def _hit_test(self, pos: QPointF):
         st = self.state
         if st == "idle":
+            pr = self._compact_pause_rect()
+            if pr is not None and pr.adjusted(-6, -6, 6, 6).contains(pos):
+                return self.media_toggle
             return lambda: self.set_state("menu")
         if st == "menu":
             rects = self._menu_row_rects()
@@ -343,12 +494,20 @@ class Island(QWidget):
             return None
         if st == "media":
             cx = W_MEDIA / 2
-            if QRectF(cx - 20, H_MEDIA - 44, 40, 34).contains(pos):
+            ty = TOP_GAP + 108
+            if QRectF(cx - 20, ty - 17, 40, 34).contains(pos):
                 return self.media_toggle
-            if QRectF(cx - 66, H_MEDIA - 44, 34, 34).contains(pos):
+            if QRectF(cx - 66, ty - 17, 34, 34).contains(pos):
                 return self.media_prev
-            if QRectF(cx + 32, H_MEDIA - 44, 34, 34).contains(pos):
+            if QRectF(cx + 32, ty - 17, 34, 34).contains(pos):
                 return self.media_next
+            pr = getattr(self, "_progress_rect", None)
+            if pr is not None and pr.contains(pos):
+                return lambda pp=pos: self._seek(pp.x())
+            # иконка громкости — клик = mute
+            vr = self._vol_slider_rect()
+            if vr is not None and QRectF(vr.left(), vr.top(), 26, vr.height()).contains(pos):
+                return self.vol_toggle_mute
             if QRectF(14, 14, 52, 52).contains(pos):
                 return lambda: self.set_state("menu")
             return lambda: self.set_state("menu")
@@ -379,6 +538,10 @@ class Island(QWidget):
         menu.addAction("Батарея", self._row_battery)
         menu.addAction("Live Activity", self.flight_demo)
         menu.addAction("Уведомление", lambda: self.notify_show("Top Island", "Всё работает"))
+        menu.addSeparator()
+        menu.addAction("Громкость +", lambda: self.vol_set(self.vol_pct + 5))
+        menu.addAction("Громкость −", lambda: self.vol_set(self.vol_pct - 5))
+        menu.addAction("Без звука", self.vol_toggle_mute)
         menu.addSeparator()
         menu.addAction("Выход", QApplication.quit)
         menu.exec(gpos.toPoint())
@@ -430,23 +593,35 @@ class Island(QWidget):
                 self.notify_show("⏱ Таймер завершён", "Готово!")
                 return
             changed = True
-        if self.state == "media":
+        if self.state in ("media", "idle"):
             m = self.media
             if m.get("playing"):
                 if m.get("demo"):
                     m["position"] = (m.get("position", 0) + 1 / 30.0) % max(1.0, m.get("duration", 228))
                 elif m.get("duration"):
                     m["position"] = min(m["duration"], m.get("position", 0) + 1 / 30.0)
+                else:
+                    m["position"] = m.get("position", 0) + 1 / 30.0
                 changed = True
         if self.state == "flight":
-            self.flight_t += 1 / 30.0
-            if self.flight_t > 24.0:
+            self.flight_t = now - self._flight_anchor
+            if self.flight_t > 26.0:
                 self.collapse()
                 return
             changed = True
         if self.state == "battery":
-            self._read_battery()
+            b = battery_status()
+            if b != self.battery:
+                self.battery = b
             changed = True
+        # периодическая синхронизация громкости с системой
+        if int(now) % 4 == 0:
+            v = self._volume.get()
+            if v is not None and not self._vol_dragging:
+                pct = int(round(v * 100))
+                if pct != self.vol_pct:
+                    self.vol_pct = pct
+                    changed = True
         if self._auto_collapse_ms and self._auto_at and time.monotonic() >= self._auto_at:
             self.collapse()
             return
@@ -454,26 +629,7 @@ class Island(QWidget):
             self.update()
 
     def _read_battery(self):
-        if IS_WIN:
-            try:
-                import ctypes
-
-                class SYSTEM_POWER_STATUS(ctypes.Structure):
-                    _fields_ = [("ACLineStatus", ctypes.c_byte),
-                                ("BatteryFlag", ctypes.c_byte),
-                                ("BatteryLifePercent", ctypes.c_byte),
-                                ("SystemStatusFlag", ctypes.c_byte),
-                                ("BatteryLifeTime", ctypes.c_ulong),
-                                ("BatteryFullLifeTime", ctypes.c_ulong)]
-                s = SYSTEM_POWER_STATUS()
-                if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(s)):
-                    pct = s.BatteryLifePercent
-                    self.battery = {"pct": pct if pct <= 100 else -1,
-                                    "charging": s.ACLineStatus == 1}
-                    return
-            except Exception:
-                pass
-        self.battery = {"pct": 86, "charging": False}
+        self.battery = battery_status()
 
     # ================================================================= paint
     def paintEvent(self, e):
@@ -542,28 +698,76 @@ class Island(QWidget):
         cy = cap.center().y()
         left = cap.left() + 18
         right = cap.right() - 18
-        # левая линза — иконка состояния
+        m = self.media
+        if m.get("playing"):
+            # живой мини-плеер: обложка-точка + бегущее название
+            seed = abs(hash((m.get("title", ""), m.get("artist", "")))) % 360
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor.fromHsl(seed, 190, 52))
+            p.drawEllipse(QRectF(left - 1, cy - 8, 16, 16))
+            f = self._font(12.5, QFont.Weight.Medium)
+            fm = QFontMetrics(f)
+            text = m.get("title") or "—"
+            artist = m.get("artist") or ""
+            full = f"{text}   ·   {artist}   ·   {text}   ·   {artist}   " if artist else text
+            avail = (right - 74) - (left + 22)
+            tw = fm.horizontalAdvance(text)
+            if tw <= avail:
+                draw_txt = self._elide(text, fm, avail)
+                xoff = 0.0
+            else:
+                draw_txt = full
+                period = max(1.0, fm.horizontalAdvance(full[:len(full)//2]) / 1000.0 * MARQUEE_MS / 1000.0)
+                tnow = time.monotonic()
+                loop = ((tnow - self._marquee_at) % max(2.0, period * 2)) / max(2.0, period * 2)
+                span = fm.horizontalAdvance(full[:len(full)//2])
+                xoff = -span * loop
+            p.setFont(f)
+            p.setPen(C_TEXT)
+            p.save()
+            clip = QPainterPath()
+            clip.addRect(QRectF(left + 22, cy - 9, avail, 18))
+            p.setClipPath(clip)
+            p.drawText(QPointF(left + 22 + xoff, cy + fm.ascent() / 2 - 1), draw_txt)
+            p.restore()
+            # пауза/плей справа от часов? — нет: маленькая кнопка play/pause в центре-справа
+            pr = QRectF(right - 58, cy - 9, 18, 18)
+            icons.draw(p, "pause", pr, C_SUB, 1.7)
+            self._idle_pause_rect = QRectF(pr)
+            # часы
+            t = time.localtime()
+            f2 = self._font(12.5, QFont.Weight.DemiBold)
+            p.setFont(f2)
+            p.setPen(C_SUB)
+            txt = f"{t.tm_hour:02d}:{t.tm_min:02d}"
+            tw2 = QFontMetrics(f2).horizontalAdvance(txt)
+            p.drawText(QRectF(right - tw2, cy - 9, tw2, 18),
+                       Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
+            return
+
+        # обычное compact: иконка состояния слева, точка, часы справа
         col = C_FAINT
         icon = "music"
-        if self.media.get("playing"):
-            col = C_ACCENT
-        elif self.timer_end:
+        if self.timer_end:
             icon = "timer"
             col = C_AMBER
+        elif self.battery.get("pct", -1) >= 0 and self.battery.get("pct", 100) <= 20 \
+                and not self.battery.get("charging"):
+            icon = "battery"
+            col = C_RED
         icons.draw(p, icon, QRectF(left, cy - 9, 18, 18), col, 1.9)
-        # правая сторона — миниатюрные часы (статично, без секунд)
         t = time.localtime()
         f = self._font(12.5, QFont.Weight.DemiBold)
         p.setFont(f)
         p.setPen(C_SUB)
         txt = f"{t.tm_hour:02d}:{t.tm_min:02d}"
         tw = QFontMetrics(f).horizontalAdvance(txt)
-        p.drawText(QRectF(right - tw - 26, cy - 9, tw, 18),
+        p.drawText(QRectF(right - tw, cy - 9, tw, 18),
                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, txt)
-        # центральная точка-разделитель
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(255, 255, 255, 30))
         p.drawEllipse(QPointF(cap.center().x(), cy), 2.2, 2.2)
+        self._idle_pause_rect = None
 
     # ---- MENU ------------------------------------------------------------
     def _paint_menu(self, p: QPainter, cap: QRectF, a: float):
@@ -620,42 +824,69 @@ class Island(QWidget):
         art = QRectF(cap.left() + 14, cap.top() + 14, 52, 52)
         self._paint_artwork(p, art)
         tx = art.right() + 14
+
+        self._idle_pause_rect = None
+        # бегущая строка для длинных названий
         f1 = self._font(14, QFont.Weight.DemiBold)
         fm1 = QFontMetrics(f1)
+        avail_w = cap.right() - tx - 16
+        raw_title = m.get("title", "—")
         p.setFont(f1)
         p.setPen(C_TEXT)
-        title = self._elide(m.get("title", "—"), fm1, cap.right() - tx - 16)
-        p.drawText(QRectF(tx, cap.top() + 14, cap.right() - tx - 16, 20),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, title)
+        title_row = QRectF(tx, cap.top() + 14, avail_w, 20)
+        if fm1.horizontalAdvance(raw_title) > avail_w:
+            loop_text = f"{raw_title}   ·   {raw_title}   "
+            span = fm1.horizontalAdvance(raw_title + "   ·   ")
+            period = max(3.0, span / 28.0)          # ~28 px/sec — спокойный темп
+            phase = ((time.monotonic() - self._marquee_at) % period) / period
+            p.save()
+            clip = QPainterPath()
+            clip.addRect(title_row)
+            p.setClipPath(clip)
+            p.drawText(QPointF(title_row.left() - span * phase,
+                               title_row.center().y() + fm1.ascent() / 2 - 1), loop_text)
+            p.restore()
+        else:
+            p.drawText(title_row, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       raw_title)
+
         f2 = self._font(12)
         fm2 = QFontMetrics(f2)
         p.setFont(f2)
         p.setPen(C_SUB)
-        artist = self._elide(m.get("artist", ""), fm2, cap.right() - tx - 16)
-        p.drawText(QRectF(tx, cap.top() + 34, cap.right() - tx - 16, 16),
-                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, artist)
-        # прогресс
+        artist = self._elide(m.get("artist", ""), fm2, avail_w)
+        album = m.get("album") or ""
+        sub = f"{artist}   ·   {album}" if artist and album else (artist or album)
+        p.drawText(QRectF(tx, cap.top() + 34, avail_w, 16),
+                   Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, sub)
+
+        # прогресс (кликабельный seek)
         dur = max(1.0, float(m.get("duration") or 228.0))
         pos = min(dur, float(m.get("position") or 0.0))
         frac = pos / dur
         py = cap.top() + 78
+        self._progress_rect = QRectF(tx, py - 8, cap.right() - 16 - tx, 16)
         p.setPen(QPen(QColor(255, 255, 255, 34), 3, Qt.PenStyle.SolidLine,
                       Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(tx, py), QPointF(cap.right() - 16, py))
         p.setPen(QPen(C_ACCENT, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         p.drawLine(QPointF(tx, py), QPointF(tx + (cap.right() - 16 - tx) * frac, py))
+        p.setBrush(C_TEXT)
+        p.setPen(Qt.PenStyle.NoPen)
+        p.drawEllipse(QPointF(tx + (cap.right() - 16 - tx) * frac, py), 4.5, 4.5)
         f3 = self._font(10.5)
         p.setFont(f3)
         p.setPen(C_FAINT)
         mm = int(pos) // 60, int(pos) % 60
         dd = int(dur) // 60, int(dur) % 60
-        p.drawText(QRectF(tx, py + 4, 60, 14), Qt.AlignmentFlag.AlignLeft,
+        p.drawText(QRectF(tx, py + 5, 60, 14), Qt.AlignmentFlag.AlignLeft,
                    f"{mm[0]}:{mm[1]:02d}")
-        p.drawText(QRectF(cap.right() - 76, py + 4, 60, 14), Qt.AlignmentFlag.AlignRight,
+        p.drawText(QRectF(cap.right() - 76, py + 5, 60, 14), Qt.AlignmentFlag.AlignRight,
                    f"{dd[0]}:{dd[1]:02d}")
+
         # транспорт
         cx = cap.center().x()
-        by = cap.bottom() - 27
+        by = cap.top() + 108
         playing = bool(m.get("playing"))
         for name, dx, act_col in (("prev", -50, C_SUB),
                                   ("pause" if playing else "play", 0, C_TEXT),
@@ -666,6 +897,31 @@ class Island(QWidget):
                 p.setBrush(QColor(255, 255, 255, 22))
                 p.drawEllipse(r.adjusted(-3, -3, 3, 3))
             icons.draw(p, name, r, act_col, 1.8)
+
+        # яркость (если управляема)
+        br = self._bright_slider_rect()
+        if br is not None:
+            self._paint_slider(p, br, "sun", max(0, self.bright_pct),
+                               QColor(255, 214, 120))
+        # громкость
+        vr = self._vol_slider_rect()
+        if vr is not None:
+            icon = "vol_mute" if (self.muted or self.vol_pct == 0) else \
+                   ("vol_down" if self.vol_pct < 40 else "vol_up")
+            self._paint_slider(p, vr, icon, self.vol_pct, C_ACCENT_2)
+
+    def _paint_slider(self, p: QPainter, r: QRectF, icon: str, pct: int, accent: QColor):
+        cy = r.center().y()
+        x0, x1 = r.left() + 30, r.right() - 8
+        icons.draw(p, icon, QRectF(r.left(), cy - 9, 18, 18), C_SUB, 1.7)
+        p.setPen(QPen(QColor(255, 255, 255, 30), 4, Qt.PenStyle.SolidLine,
+                      Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(x0, cy), QPointF(x1, cy))
+        p.setPen(QPen(accent, 4, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p.drawLine(QPointF(x0, cy), QPointF(x0 + (x1 - x0) * pct / 100.0, cy))
+        p.setPen(QPen(QColor(10, 10, 12), 1.4))
+        p.setBrush(C_TEXT)
+        p.drawEllipse(QPointF(x0 + (x1 - x0) * pct / 100.0, cy), 5.2, 5.2)
 
     def _paint_artwork(self, p: QPainter, r: QRectF):
         # генеративная обложка по хэшу трека (детерминированная, без сети)
@@ -794,7 +1050,7 @@ class Island(QWidget):
     # ---- FLIGHT (live activity) ------------------------------------------
     def _paint_flight(self, p: QPainter, cap: QRectF, a: float):
         p.setOpacity(a)
-        t = min(1.0, self.flight_t / 22.0)
+        t = min(1.0, self.flight_t / 24.0)
         f0 = self._font(13.5, QFont.Weight.DemiBold)
         p.setFont(f0)
         p.setPen(C_TEXT)

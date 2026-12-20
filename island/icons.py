@@ -195,7 +195,81 @@ def _power(p, c, w):
     p.drawLine(QPointF(12, 3.4), QPointF(12, 10.0))
 
 
+def _vol_up(p, c, w):
+    pen = _pen(c, w)
+    spk = QPainterPath()
+    spk.moveTo(4, 9.5)
+    spk.lineTo(8, 9.5)
+    spk.lineTo(12.5, 5.5)
+    spk.lineTo(12.5, 18.5)
+    spk.lineTo(8, 14.5)
+    spk.lineTo(4, 14.5)
+    spk.closeSubpath()
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(spk)
+    a1 = QPainterPath()
+    a1.moveTo(15.5, 9.0)
+    a1.cubicTo(17.6, 10.6, 17.6, 13.4, 15.5, 15.0)
+    p.drawPath(a1)
+    a2 = QPainterPath()
+    a2.moveTo(18.0, 6.5)
+    a2.cubicTo(21.4, 9.2, 21.4, 14.8, 18.0, 17.5)
+    p.drawPath(a2)
+
+
+def _vol_down(p, c, w):
+    pen = _pen(c, w)
+    spk = QPainterPath()
+    spk.moveTo(4, 9.5)
+    spk.lineTo(8, 9.5)
+    spk.lineTo(12.5, 5.5)
+    spk.lineTo(12.5, 18.5)
+    spk.lineTo(8, 14.5)
+    spk.lineTo(4, 14.5)
+    spk.closeSubpath()
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(spk)
+    a1 = QPainterPath()
+    a1.moveTo(15.5, 9.5)
+    a1.cubicTo(17.2, 10.8, 17.2, 13.2, 15.5, 14.5)
+    p.drawPath(a1)
+
+
+def _vol_mute(p, c, w):
+    pen = _pen(c, w)
+    spk = QPainterPath()
+    spk.moveTo(4, 9.5)
+    spk.lineTo(8, 9.5)
+    spk.lineTo(12.5, 5.5)
+    spk.lineTo(12.5, 18.5)
+    spk.lineTo(8, 14.5)
+    spk.lineTo(4, 14.5)
+    spk.closeSubpath()
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawPath(spk)
+    p.drawLine(QPointF(16, 9.5), QPointF(20.5, 14.5))
+    p.drawLine(QPointF(20.5, 9.5), QPointF(16, 14.5))
+
+
+def _sun(p, c, w):
+    pen = _pen(c, w)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.drawEllipse(QPointF(12, 12), 4.2, 4.2)
+    import math as _m
+    for i in range(8):
+        ang = _m.pi / 4 * i
+        x0, y0 = 12 + _m.cos(ang) * 7.0, 12 + _m.sin(ang) * 7.0
+        x1, y1 = 12 + _m.cos(ang) * 9.6, 12 + _m.sin(ang) * 9.6
+        p.drawLine(QPointF(x0, y0), QPointF(x1, y1))
+
+
 _ICONS = {
+    "vol_up": _vol_up, "vol_down": _vol_down, "vol_mute": _vol_mute,
+    "sun": _sun,
     "play": _play, "pause": _pause, "next": _next, "prev": _prev,
     "music": _music_note, "timer": _timer, "battery": _battery,
     "bell": _bell, "plane": _plane, "chevron_down": _chevron_down,

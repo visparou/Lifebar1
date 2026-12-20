@@ -1,3 +1,12 @@
-*.whl filter=lfs diff=lfs merge=lfs -text
-*.exe filter=lfs diff=lfs merge=lfs -text
-release/** filter=lfs diff=lfs merge=lfs -text
+* text=auto
+*.py text eol=lf
+*.bat text eol=crlf
+*.txt text eol=crlf
+*.md text eol=lf
+*.yml text eol=lf
+*.spec text eol=lf
+*.png binary
+*.ico binary
+*.zip binary
+*.exe binary
+*.whl binary

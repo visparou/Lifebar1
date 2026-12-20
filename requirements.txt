@@ -2,3 +2,4 @@ PyQt6>=6.5
 pystray>=0.19
 pillow>=10.0
 keyboard>=0.13
+pyinstaller>=6.0

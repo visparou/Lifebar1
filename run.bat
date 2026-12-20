@@ -1,4 +1,8 @@
 @echo off
-rem Автозапуск Dynamic Island при старте Windows:
-rem  Win+R -> shell:startup -> создать ярлык на этот файл
-pythonw dynamic_island.py
+rem Автозапуск Top Island при старте Windows:
+rem  Win+R -> shell:startup -> ярлык на DynamicIsland.exe (или этот файл)
+if exist "%~dp0dist\DynamicIsland.exe" (
+  start "" "%~dp0dist\DynamicIsland.exe"
+) else (
+  pythonw dynamic_island.py
+)

@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec
+ti_*.png
+icon_*.png
+shot_*.png
+_tmp.png
+wheelhouse/
+release/

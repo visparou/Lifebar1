@@ -1,0 +1,12 @@
+#!/bin/sh
+# Защита от коммита больших бинарников (исключение: app.ico)
+for f in $(git diff --cached --name-only --diff-filter=ACM); do
+  case "$f" in app.ico|.githooks/*) continue;; esac
+  [ -f "$f" ] || continue
+  size=$(wc -c < "$f")
+  if [ "$size" -gt 2000000 ]; then
+    echo "PRE-COMMIT: $f слишком большой ($size байт) — бинарники в git не коммитим." >&2
+    exit 1
+  fi
+done
+exit 0

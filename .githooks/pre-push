@@ -1,0 +1,11 @@
+#!/bin/sh
+# Если в индексе есть файлы тяжелее 5 МБ, а git-lfs НЕ установлен — блокируем push.
+if git rev-parse HEAD | while read -r _; do :; done; then
+  big=$(git ls-tree -r -l HEAD | awk '$4 ~ /^[0-9]+$/ && $4+0 > 5000000 {print $5}')
+  if [ -n "$big" ] && ! command -v git-lfs >/dev/null 2>&1; then
+    echo "PRE-PUSH: тяжёлые файлы без git-lfs:" >&2
+    echo "$big" >&2
+    exit 1
+  fi
+fi
+exit 0

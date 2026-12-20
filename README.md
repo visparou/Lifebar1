@@ -1,44 +1,52 @@
-# Top Island — динамический остров для Windows
+# Top Island (Dynamic Island for Windows)
 
-Капсула в стиле **Top Island** (Microsoft Store) / Dynamic Island (iPhone):
-тёмная capsule приклеена к верхнему краю экрана по центру, поверх всех окон.
+A calm, minimal dynamic island at the top of the screen, styled after the
+Microsoft Store "Top Island": dark matte capsule, vector icons, no noisy
+animations (only a short 200 ms size morph; content updates once per second).
 
-## Особенности
-- **Без лишних движений**: никаких пульсаций и бегущих строк — единственная
-  анимация это спокойные 200 мс при смене размера капсулы. Обновление — 1 раз/сек.
-- Состояния: часы+батарея (idle), меню активностей, Now Playing (плеер),
-  таймер с обратным отсчётом, реальный заряд батареи (WinAPI), уведомления.
-- Только PyQt6 — никаких pystray/Pillow/keyboard (частые причины «exe не работает»).
-- Трей средствами Qt, DPI-awareness (чёткость на масштабе 125–200%).
+## Ready .exe without installing anything
 
-## Быстрый старт (Windows)
-Нужен Python 3.10+ x64 (https://python.org, галочка *Add python.exe to PATH*):
+The repo contains `build.yml` GitHub Action. After the code is pushed:
+
+1. Open **Actions** tab -> **Build DynamicIsland.exe** -> **Run workflow**
+2. Wait ~3 minutes
+3. Download artifact **DynamicIsland-win64** -> run `DynamicIsland.exe`
+
+Or push tag `v1.0` -> the exe appears in **Releases**.
+
+## Push the code to GitHub from your PC (one click)
+
 ```bat
-pip install -r requirements.txt
-python dynamic_island.py
+push.bat github_pat_XXXXXXXX
 ```
-или двойной клик по `run.bat` (запуск без окна консоли).
 
-## Сборка DynamicIsland.exe
-Два шага:
-1. Дважды кликните **`build_exe.bat`** — скрипт сам установит зависимости
-   (PyQt6 + PyInstaller), сгенерирует иконку и соберёт один файл
-   **`dist\DynamicIsland.exe`** (без окна консоли; копия кладётся в `release\`).
-2. Готовый `.exe` лежит в папке `dist\`. Скопируйте его куда угодно —
-   дополнительных файлов не нужно.
+Token: https://github.com/settings/personal-access-tokens/new
+(Fine-grained, Only select repositories -> Lifebar, Contents: Read and write).
+`push.bat` commits everything, force-pushes branch `main` and starts the build.
 
-Для автозагрузки: `Win+R` → `shell:startup` → ярлык на `DynamicIsland.exe`.
+## Run from source
 
-> Сам .exe (≈40 МБ) в git не коммитится (GitHub режет файлы >100 МБ и
-> тормозит на больших бинарниках) — он собирается у вас одной командой.
-> В CI бинарник публикуется как artifact сборки (см. `.github/workflows/build.yml`).
+```bat
+pip install PyQt6
+python dynamic_island.py        # or: run.bat
+build_exe.bat                   # builds dist\DynamicIsland.exe locally
+```
 
-## Управление
-| Действие | Результат |
+## Features
+
+- Idle capsule with clock + battery (real WinAPI readings)
+- Click: menu with Now Playing / Timer / Battery / Notification demo
+- Now Playing card (play/pause/next/prev), countdown timer, notifications
+- Tray icon, context menu, Esc to collapse
+- Single dependency: PyQt6. No keyboard/pystray/PIL hooks.
+
+## Files
+
+| File | Purpose |
 |---|---|
-| ЛКМ по капсуле | меню активностей |
-| ЛКМ по пункту | Now Playing / Таймер / Батарея / Уведомление |
-| ПКМ | контекстное меню |
-| Esc | свернуть |
-| Колесо мыши над плеером | системная громкость |
-| Трей-иконка | быстрые команды, скрыть/показать, выход |
+| dynamic_island.py | the app |
+| build_exe.bat | local PyInstaller build (ASCII-safe, CRLF) |
+| push.bat | push to GitHub + trigger CI build (pass token as arg) |
+| run.bat | start without console window |
+| .github/workflows/build.yml | CI: builds exe on windows-latest |
+| test_states.py / test_island.py | offscreen smoke tests |

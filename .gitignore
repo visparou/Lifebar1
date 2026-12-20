@@ -12,3 +12,4 @@ preview_*.png
 
 # workflow file kept local: fine-grained token lacks 'workflow' scope
 workflow_backup/
+.github/
